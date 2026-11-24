@@ -1204,27 +1204,6 @@ print("Logistic Regression Training ROC-AUC:", log_train_auc)
 
 # COMMAND ----------
 
-# DBTITLE 1,DummyClassifer Model
-#Starting off with a baseline;this is just a simple model that gives us a starting point for comparison on the three selected models.
-from sklearn.dummy import DummyClassifier
-from sklearn.metrics import accuracy_score
-
-# Create the baseline model
-baseline_model = DummyClassifier(strategy="most_frequent")
-
-# Train the baseline model
-baseline_model.fit(X_train, y_train)
-
-# Make predictions
-baseline_predictions = baseline_model.predict(X_val)
-
-# Calculate accuracy
-baseline_accuracy = accuracy_score(y_val, baseline_predictions)
-
-print("Baseline Accuracy:", baseline_accuracy)
-
-# COMMAND ----------
-
 # DBTITLE 1,Training3Candidate Models
 #1.Logistic Regression
 from sklearn.linear_model import LogisticRegression
@@ -1477,6 +1456,129 @@ plt.show()
 
 # COMMAND ----------
 
+# DBTITLE 1,Probabilities via THRESHOLD
+from sklearn.metrics import precision_score, recall_score, f1_score
+
+# Get probabilities from the Decision Tree
+final_model = tree_grid.best_estimator_
+
+y_val_prob = final_model.predict_proba(X_val)[:, 1]
+
+# Thresholds we want to test
+thresholds = [0.20, 0.30, 0.40, 0.50, 0.60]
+
+# Test each threshold
+for threshold in thresholds:
+
+    # Convert probabilities into Yes/No predictions
+    y_val_pred = (y_val_prob >= threshold).astype(int)
+
+    # Calculate evaluation scores
+    precision = precision_score(y_val, y_val_pred, zero_division=0)
+    recall = recall_score(y_val, y_val_pred, zero_division=0)
+    f1 = f1_score(y_val, y_val_pred, zero_division=0)
+
+    print("Threshold:", threshold)
+    print("Precision:", round(precision, 3))
+    print("Recall:", round(recall, 3))
+    print("F1-score:", round(f1, 3))
+    print("--------------------")
+
+# COMMAND ----------
+
+# DBTITLE 1,threshold 0.20 confusion matrix
+from sklearn.metrics import confusion_matrix, ConfusionMatrixDisplay
+import matplotlib.pyplot as plt
+
+# Apply the selected threshold
+y_val_pred_020 = (y_val_prob >= 0.20).astype(int)
+
+# Create confusion matrix
+cm_020 = confusion_matrix(y_val, y_val_pred_020)
+
+print(cm_020)
+
+ConfusionMatrixDisplay(
+    confusion_matrix=cm_020,
+    display_labels=["No Readmission", "Readmission"]
+).plot()
+
+plt.title("Decision Tree - Threshold 0.20")
+plt.show()
+
+# COMMAND ----------
+
+# DBTITLE 1,Model Deployment
+import joblib
+
+# Select the tuned Decision Tree model
+deployment_model = tree_grid.best_estimator_
+
+# Save the model and selected threshold
+joblib.dump(
+    {
+        "model": deployment_model,
+        "threshold": 0.20
+    },
+    "patient_readmission_model.pkl"
+)
+
+print("Patient Readmission Model saved successfully!")
+
+# COMMAND ----------
+
+# DBTITLE 1,Saving the saved
+import joblib
+
+# Load the saved model
+saved_model = joblib.load("patient_readmission_model.pkl")
+
+# Retrieve the model and threshold
+loaded_model = saved_model["model"]
+threshold = saved_model["threshold"]
+
+print("Model loaded successfully!")
+print("Selected threshold:", threshold)
+
+# COMMAND ----------
+
+# DBTITLE 1,Prepare a new patient
+import pandas as pd
+
+new_patient = pd.DataFrame([{
+    "Age": 65,
+    "Length of Stay": 7,
+    "Number of Diagnoses": 4,
+    "Blood Pressure": 140,
+    "Blood Sugar Levels": 160,
+    "Previous Admissions": 2
+}])
+
+# COMMAND ----------
+
+# DBTITLE 1,Making a Prediction
+# Align the new patient's features with those the model was trained on
+# (columns not provided in new_patient, e.g. the encoded gender and
+# admission type columns, default to 0)
+prediction_input = new_patient.reindex(
+    columns=loaded_model.feature_names_in_, fill_value=0
+)
+
+# Calculate readmission probability
+probability = loaded_model.predict_proba(prediction_input)[0][1]
+
+# Apply the selected threshold
+prediction = int(probability >= threshold)
+
+print("Readmission probability:", round(probability, 3))
+
+if prediction == 1:
+    print("Prediction: Potential Readmission Risk")
+else:
+    print("Prediction: Lower Predicted Readmission Risk")
+
+# COMMAND ----------
+
 # MAGIC %md
 # MAGIC ### Overfitting Mitigation, Limitations and Ethical Considerations
 # MAGIC
@@ -1502,12 +1604,3 @@ plt.show()
 # MAGIC False negative predictions could create patient safety risks if healthcare professionals rely on the model without further assessment. Therefore, predictions should only support clinical decision-making and should never replace professional medical judgement.
 # MAGIC
 # MAGIC The model should not be deployed in a real healthcare environment without further improvement, independent validation, fairness assessment and clinical review.
-
-# COMMAND ----------
-
-# MAGIC %md
-# MAGIC #checking if the model will perform better after feature reductions of NUmber of Diagnoses and Previous readmission
-
-# COMMAND ----------
-
-#Step 1,creating a reduced dataset
